@@ -1,0 +1,21 @@
+.env
+myenv/
+venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Cloud run scratch folder (RUNNER.md): holds client documents
+work/
+
+# Sample / real client files stay local
+/samples/
+/*.xlsx
+/*.pdf
+/*.jpg
+/*.png
+
+# Kept local, not pushed (only files a run needs are in the repo)
+tests/
+CLAUDE.md
+agents/*/Outputformat.xlsx

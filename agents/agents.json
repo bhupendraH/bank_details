@@ -1,0 +1,7 @@
+{
+  "Bank Details Extractor": {
+    "folder": "agents/bank-details-extractor",
+    "output_extensions": [".xlsx"],
+    "max_credit": 60
+  }
+}

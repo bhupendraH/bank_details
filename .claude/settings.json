@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 blob.py pull:*)",
+      "Bash(python3 blob.py put:*)",
+      "Bash(python3 blob.py status:*)",
+      "Bash(bash setup.sh)",
+      "Bash(python3 agents/bank-details-extractor/scripts/prepare.py:*)",
+      "Bash(python3 agents/bank-details-extractor/scripts/view.py:*)",
+      "Bash(python3 agents/bank-details-extractor/scripts/build.py:*)",
+      "Bash(python3 work/:*)",
+      "Edit(./work/**)"
+    ]
+  },
+  "hooks": {
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/run_guard.py\"",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}
