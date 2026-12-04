@@ -1,7 +1,7 @@
 # Agent: Bank Details Extractor
 
 Reads Indian bank documents (cancelled cheques, passbooks, statements, bank
-letters) from `input/bank_docs/` and lists every bank account found, with
+letters, and emails that carry them) from `input/bank_docs/` and lists every bank account found, with
 its holder names, account number, IFSC, bank name, branch address and branch
 state, in the `Outputformat.xlsx` template.
 
@@ -23,8 +23,23 @@ If `INPUT/input.json` or `CONFIG/config.json` is there anyway, do not read it;
 record the run note "input.json / config.json is not used by this agent and was ignored".
 
 Supported document files: `.pdf` (text or scanned), `.jpg`, `.jpeg`, `.png`,
-`.tif`, `.tiff`. Other files are listed as *Not supported* on the Files sheet.
-Only the first 5 pages of a PDF are read (run note when a PDF has more).
+`.tif`, `.tiff`, and saved emails `.eml` and `.msg`. Other files are listed as
+*Not supported* on the Files sheet. Only the first 5 pages of a PDF are read
+(run note when a PDF has more).
+
+An email is split by `prepare.py` into parts, and each part is read as its own
+document:
+- its **body**, `<email> (body)`: a page image with a From / Date / Subject
+  block at the top, then the message text;
+- each **attachment**, `<email> › <attachment name>`: PDFs and images are read
+  like uploaded files; other types (Word, Excel, zip, …) are *Not supported*;
+- an **attached email** is opened one level deep (`<email> › <inner> (body)`,
+  `<email> › <inner> › <attachment>`); emails attached inside that are *Not
+  supported*.
+
+Small images (logos, signature icons: longer side under 400 px) are skipped;
+the body's remark says how many. At most 20 parts of one email are read (run
+note when there are more). The 5-page limit applies to each part.
 
 ## Validate (before the work)
 
@@ -42,9 +57,11 @@ It prints `PREPARED <n> document(s) (<u> not supported, <r> unreadable)`,
 then `NOTE …` lines (keep them as run notes). `NO_DOCUMENTS …` → **No
 documents**. `ERROR …` or anything else → **Unexpected**.
 
-It writes `work/prep/manifest.json`, which lists every input file with an
-`id` (`001`, `002`, …), its `file` path (relative to the documents folder),
-its `status` (`ready`, `unsupported`, `unreadable`) and, for ready files,
+It writes `work/prep/manifest.json`, which lists every input file (every
+part, for an email) with an `id` (`001`, `002`, …), its `file` path (relative
+to the documents folder; for an email part, the part name above), its
+`parent` (the uploaded file it came from), its `status` (`ready`,
+`unsupported`, `unreadable`) and, for ready files,
 its `pages`: the page image `work/prep/pages/<id>_p<n>.png` and, when there
 is one, the PDF's own text (`<id>_p<n>.text.txt`). Page images are as the
 file stores them (photos turned by their camera orientation); a scanned page
@@ -80,7 +97,14 @@ one document at a time:
 4. Apply `instructions.txt` to decide each value.
 5. Write `work/extract/<id>.json` (format below). Then go to the next
    document. Never let one document's values fill another's, and never use
-   a file or folder name as a value.
+   a file or folder name as a value. Copy `file` from the manifest (in a
+   Python script), never retype it: email part names contain `›`.
+
+An email body (`(body)`) starts with a From / Date / Subject block. That
+block is context only: never take a holder name, bank name or any other
+value from it, only from the message text below it. Read the body like any
+other document (it may contain the details typed out, in a table or as
+text), and read each attachment on its own.
 
 Reading format, `work/extract/<id>.json`:
 
@@ -161,8 +185,8 @@ reviewer. Do this review once; then deliver.
   their account number and IFSC are both present and equal; differing
   values are kept from the first file and listed in Remarks. Masked account
   numbers (e.g. `XXXXXXXXXXX5541`) are never merged.
-- Files sheet (the template's, or a new `Files` sheet): every input file with
-  its status (`Extracted`, `Merged`, `No details found`, `Not a bank
+- Files sheet (the template's, or a new `Files` sheet): every input file
+  (every part of an email on its own row) with its status (`Extracted`, `Merged`, `No details found`, `Not a bank
   document`, `Unreadable`, `Not supported`), the rows it gave, and remarks.
 
 ## Checks
@@ -176,9 +200,10 @@ deliver it as **Check failed**.
 
 ## Credit
 
-`credit_used` = the `CREDIT` line of `build.py`: the number of input files
-with status `Extracted` or `Merged` (documents from which at least one bank
-account was read). Range `0`–`60` (same as `agents.json`). Same count for
+`credit_used` = the `CREDIT` line of `build.py`: the number of uploaded
+files with at least one row `Extracted` or `Merged` (documents from which at
+least one bank account was read). An email counts once, however many of its
+parts were read. Range `0`–`60` (same as `agents.json`). Same count for
 **Completed** and **Check failed**; **Nothing read** and early stops send `0`.
 
 ## Result messages (this agent)
@@ -200,7 +225,8 @@ Placeholders, from the `SUMMARY` line: `{accounts}` = `accounts`, `{read}` =
 ## Final reply (Completed / Check failed / Nothing read)
 
 At most 6 lines:
-1. `Documents: <documents> files, <read> read, <accounts> accounts (<merged> merged rows)`.
+1. `Documents: <documents> files, <read> read, <accounts> accounts (<merged> merged rows)`
+   (`documents` and `read` count uploaded files; an email is one file).
 2. Files not read, by status with counts (e.g. `Not supported: 1 (prompt.txt)`).
 3. Rows with "please verify" remarks: count and their S.No.
 4. Template used (client template or default).

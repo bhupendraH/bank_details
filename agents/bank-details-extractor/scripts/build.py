@@ -21,7 +21,9 @@ per prepared document (written by the agent, format in AGENT.md), then:
 Prints:
     BUILT <file name>
     SUMMARY documents=<n> read=<n> accounts=<n> merged=<n> no_details=<n> not_bank=<n> unreadable=<n> unsupported=<n>
-    CREDIT <n>
+            (documents/read count uploaded files, an email once; the status counts
+            count Files-sheet rows, so each part of an email is counted)
+    CREDIT <n>  (= read)
     CHECKS OK | CHECKS FAILED <reason>
     NOTE ... (zero or more)
 or, without writing a workbook:
@@ -291,7 +293,8 @@ def collect(manifest: dict, extractions: dict, prep_dir: Path):
     rows, by_key, results = [], {}, []
     for entry in manifest["files"]:
         file = entry["file"]
-        result = {"file": file, "status": None, "rows": [], "remarks": []}
+        result = {"file": file, "parent": entry.get("parent", file), "status": None, "rows": [],
+                  "remarks": list(entry.get("remarks", []))}
         results.append(result)
         if entry.get("pages_skipped"):
             result["remarks"].append(f"Only the first {len(entry['pages'])} of {entry['pages_total']} pages were read")
@@ -552,10 +555,13 @@ def build(run_dir: Path, prep_dir: Path, extract_dir: Path, out_dir: Path, txn: 
         out_path.rename(failed)
         out_path = failed
     count = lambda s: sum(r["status"] == s for r in results)  # noqa: E731
-    credit = count("Extracted") + count("Merged")
+    # Documents and credit are counted per uploaded file: an email counts once,
+    # however many of its parts (body, attachments) were read.
+    documents = len(dict.fromkeys(r["parent"] for r in results))
+    credit = len({r["parent"] for r in results if r["status"] in ("Extracted", "Merged")})
     merged_rows = sum(len(r.sources) > 1 for r in rows)
     lines = [f"BUILT {out_path.name}",
-             f"SUMMARY documents={len(results)} read={credit} accounts={len(rows)} merged={merged_rows} "
+             f"SUMMARY documents={documents} read={credit} accounts={len(rows)} merged={merged_rows} "
              f"no_details={count('No details found')} not_bank={count('Not a bank document')} "
              f"unreadable={count('Unreadable')} unsupported={count('Not supported')}",
              f"CREDIT {credit}",
