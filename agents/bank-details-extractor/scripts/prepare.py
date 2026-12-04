@@ -5,8 +5,12 @@ Usage (from the repo root):
     python3 agents/bank-details-extractor/scripts/prepare.py work/run work/prep
 
 Finds every file under INPUT/bank_docs/ (names matched ignoring case; if that
-folder is missing, every file under INPUT/), and for each supported file
-(PDF, JPG, PNG, TIFF) writes into <prep_dir>/pages/:
+folder is missing, every file under INPUT/). An email (.eml, .msg) is split by
+emails.py into its body and attachments; each part is saved as
+<prep_dir>/attachments/<id><ext> and listed as its own entry, named
+"<email> (body)" or "<email> › <attachment>", with "parent" = the email.
+For each supported file or part (PDF, JPG, PNG, TIFF) writes into
+<prep_dir>/pages/:
     <id>_p<n>.png        the page as an image, as stored (photos turned by their
                          EXIF orientation); the agent turns sideways pages
                          upright with view.py
@@ -27,7 +31,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import DOCS_FOLDER, SUPPORTED_EXTENSIONS  # noqa: E402
+import emails  # noqa: E402
+from common import DOCS_FOLDER, EMAIL_EXTENSIONS, SUPPORTED_EXTENSIONS  # noqa: E402
 
 MAX_PAGES = 5          # pages read per PDF; bank details are on the first pages
 VIEW_MAX = 2000        # longest side of a page image, in pixels
@@ -109,6 +114,50 @@ def prepare_file(source: Path, file_id: str, pages_dir: Path) -> dict:
     return entry
 
 
+def _not_ready(file_id: str, status: str, reason: str) -> dict:
+    return {"id": file_id, "status": status, "reason": reason,
+            "pages": [], "pages_total": 0, "pages_skipped": 0}
+
+
+def _file_entry(source: Path, file_id: str, pages_dir: Path) -> dict:
+    """Manifest entry (without file/source/parent) for one document file."""
+    if source.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        return _not_ready(file_id, "unsupported", f"File type {source.suffix or '(none)'} is not supported")
+    try:
+        return prepare_file(source, file_id, pages_dir)
+    except Exception as exc:  # a broken file must not stop the run
+        return _not_ready(file_id, "unreadable", f"The file could not be opened ({type(exc).__name__})")
+
+
+def _email_entries(source: Path, rel: str, ids, pages_dir: Path, attachments_dir: Path) -> tuple:
+    """(manifest entries, notes) for one uploaded email: one entry per part, or a
+    single unreadable entry when the email cannot be opened or has nothing in it."""
+    try:
+        parts, notes = emails.unpack(source, rel)
+    except Exception:
+        parts, notes, reason = [], [], "The email could not be opened"
+    else:
+        reason = "The email has no text and no attachments to read"
+    if not parts:
+        entry = _not_ready(next(ids), "unreadable", reason)
+        entry.update(file=rel, source=source.resolve().as_posix(), parent=rel, remarks=[])
+        return [entry], notes
+    entries = []
+    for part in parts:
+        file_id = next(ids)
+        if part.status == "ready":
+            saved = attachments_dir / f"{file_id}{part.ext}"
+            saved.write_bytes(part.data)
+            entry = _file_entry(saved, file_id, pages_dir)
+            entry["source"] = saved.resolve().as_posix()
+        else:
+            entry = _not_ready(file_id, part.status, part.reason)
+            entry["source"] = None
+        entry.update(file=part.display, parent=rel, remarks=list(part.remarks))
+        entries.append(entry)
+    return entries, notes
+
+
 def prepare(run_dir: Path, prep_dir: Path) -> tuple:
     notes = []
     input_dir = _child(run_dir, "input")
@@ -130,25 +179,23 @@ def prepare(run_dir: Path, prep_dir: Path) -> tuple:
     pages_dir = prep_dir / "pages"
     pages_dir.mkdir(parents=True)
     manifest = {"docs_folder": docs_dir.relative_to(run_dir).as_posix(), "files": []}
-    for i, source in enumerate(files, start=1):
-        file_id = f"{i:03d}"
+    attachments_dir = prep_dir / "attachments"
+    attachments_dir.mkdir()
+    ids = (f"{i:03d}" for i in range(1, 100000))
+    for source in files:
         rel = source.relative_to(docs_dir).as_posix()
-        if source.suffix.lower() not in SUPPORTED_EXTENSIONS:
-            entry = {"id": file_id, "status": "unsupported",
-                     "reason": f"File type {source.suffix or '(none)'} is not supported",
-                     "pages": [], "pages_total": 0, "pages_skipped": 0}
+        if source.suffix.lower() in EMAIL_EXTENSIONS:
+            entries, email_notes = _email_entries(source, rel, ids, pages_dir, attachments_dir)
+            notes.extend(f"NOTE {n}" for n in email_notes)
         else:
-            try:
-                entry = prepare_file(source, file_id, pages_dir)
-            except Exception as exc:  # a broken file must not stop the run
-                entry = {"id": file_id, "status": "unreadable",
-                         "reason": f"The file could not be opened ({type(exc).__name__})",
-                         "pages": [], "pages_total": 0, "pages_skipped": 0}
-        entry["file"] = rel
-        entry["source"] = source.resolve().as_posix()
-        manifest["files"].append(entry)
-        if entry.get("pages_skipped"):
-            notes.append(f"NOTE {rel}: only the first {MAX_PAGES} of {entry['pages_total']} pages were read.")
+            entry = _file_entry(source, next(ids), pages_dir)
+            entry.update(file=rel, source=source.resolve().as_posix(), parent=rel, remarks=[])
+            entries = [entry]
+        for entry in entries:
+            manifest["files"].append(entry)
+            if entry.get("pages_skipped"):
+                notes.append(f"NOTE {entry['file']}: only the first {MAX_PAGES} of {entry['pages_total']} "
+                             f"pages were read.")
     manifest["notes"] = [n[5:] for n in notes]
     (prep_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False),
                                             encoding="utf-8")
