@@ -8,6 +8,9 @@ import re
 from typing import Optional
 
 SUPPORTED_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff")
+EMAIL_EXTENSIONS = (".eml", ".msg")
+MAX_EMAIL_PARTS = 20     # body and attachments read from one uploaded email
+MIN_IMAGE_SIDE = 400     # images in an email smaller than this (logos, icons) are skipped
 DOCS_FOLDER = "bank_docs"
 
 FIELDS = ("account_holder_name1", "account_holder_name2", "account_holder_name3",

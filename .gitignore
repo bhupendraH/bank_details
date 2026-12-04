@@ -17,5 +17,7 @@ work/
 
 # Kept local, not pushed (only files a run needs are in the repo)
 tests/
+docs/
+.superpowers/
 CLAUDE.md
 agents/*/Outputformat.xlsx
