@@ -67,8 +67,9 @@ try:
 except ImportError:  # run_guard.py's hooks can run before setup.sh installs it
     requests = None
 
-# Written by every valid `status` call, before the API is called. run_guard.py
-# (Stop/StopFailure hooks) reports a run only if this file does not exist.
+# Written by every valid `status` call, before the API is called, and by run_guard.py
+# after the backend accepted its own FAIL. run_guard.py (Stop/StopFailure hooks)
+# reports a run only if this file does not exist.
 STATUS_MARKER = Path(__file__).resolve().parent / "work" / ".status_sent"
 
 _ID = re.compile(r"[A-Za-z0-9_-]+")
@@ -284,14 +285,24 @@ def _put(container, run: str, local_file: str, agent: dict) -> tuple:
     return 0, f"UPLOADED {name}"
 
 
-def execution_body(execution_id: str, state: str, result_line: str, credit_used: int) -> dict:
-    """Body for the backend's update_agent_execution_log API."""
+def execution_body(execution_id: str, state: str, result_line: str, credit_used: int,
+                   fail_code: Optional[str] = None, limit_reset_on: Optional[str] = None) -> dict:
+    """Body for the backend's update_agent_execution_log API.
+
+    fail_code / limit_reset_on are sent only by run_guard.py (the hooks), only with
+    FAIL, and limit_reset_on only together with a fail_code. The agent's own
+    `status` call never sends them."""
     if state == "done":
         return {"execution_id": execution_id, "agent_execution_status": "SUCCESS",
                 "credit_used": credit_used}
     reason = (result_line or "failed")[:255]
-    return {"execution_id": execution_id, "agent_execution_status": "FAIL",
+    body = {"execution_id": execution_id, "agent_execution_status": "FAIL",
             "agent_fail_reason": reason, "credit_used": credit_used}
+    if fail_code:
+        body["fail_code"] = fail_code
+        if limit_reset_on:
+            body["limit_reset_on"] = limit_reset_on
+    return body
 
 
 def _body_status_code(resp):
@@ -362,15 +373,31 @@ def notify_api(url: str, body: dict, headers: dict, post: Callable = None,
     return reason
 
 
-def _status(ids, state: str, credit_used: int, result_line: str, environ) -> tuple:
-    """Close the backend execution (execution_id = txn). Does not touch Blob, so
-    it also works when the run folder is missing or the agent is unsupported."""
-    try:  # first, so the hooks never send a second update for this run
-        STATUS_MARKER.parent.mkdir(parents=True, exist_ok=True)
-        STATUS_MARKER.write_text(f"{state} {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n",
-                                 encoding="utf-8")
+def write_status_marker(state: str, marker: Optional[Path] = None) -> None:
+    """Write the marker that tells run_guard.py (the hooks) to send nothing more."""
+    marker = marker or STATUS_MARKER
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f"{state} {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n",
+                          encoding="utf-8")
     except OSError:
         pass
+
+
+# The backend's answer when it rejects fail_code / limit_reset_on (not deployed yet,
+# or no X-Routine-Key): as HTTP 400, or as status_code 400 in a 2xx JSON body.
+_REJECTED = ("HTTP 400", "API status_code 400")
+
+
+def send_status(execution_id: str, state: str, credit_used: int, result_line: str, environ,
+                fail_code: Optional[str] = None, limit_reset_on: Optional[str] = None,
+                post: Callable = None, sleep: Callable = time.sleep) -> tuple:
+    """POST the result to STATUS_API_URL. Writes no marker. Returns (exit code, line):
+    0 NOTIFIED | 0 STATUS_API_URL not set, API not called | 4 ERROR status API failed (...).
+
+    Sends X-Routine-Key when ROUTINE_UPDATE_KEY is set. If the backend rejects a
+    body with a fail_code, it is sent once more without fail_code and
+    limit_reset_on, so the run is still closed."""
     url = environ.get("STATUS_API_URL", "")
     if not url:
         return 0, "STATUS_API_URL not set, API not called"
@@ -378,10 +405,26 @@ def _status(ids, state: str, credit_used: int, result_line: str, environ) -> tup
     key = environ.get("ROUTINE_UPDATE_KEY", "")
     if key:
         headers["X-Routine-Key"] = key
-    reason = notify_api(url, execution_body(ids[2], state, result_line, credit_used), headers)
+    body = execution_body(execution_id, state, result_line, credit_used, fail_code, limit_reset_on)
+    reason = notify_api(url, body, headers, post, sleep)
+    if reason in _REJECTED and "fail_code" in body:
+        first = reason
+        reason = notify_api(url, execution_body(execution_id, state, result_line, credit_used),
+                            headers, post, sleep)
+        if not reason:
+            return 0, f"NOTIFIED without fail_code ({first} with it)"
     if reason:
         return 4, f"ERROR status API failed ({reason})"
     return 0, "NOTIFIED"
+
+
+def _status(ids, state: str, credit_used: int, result_line: str, environ) -> tuple:
+    """Close the backend execution (execution_id = txn). Does not touch Blob, so
+    it also works when the run folder is missing or the agent is unsupported."""
+    # Marker first, even if the API call then fails: the agent's own result is final,
+    # and the hooks must never send a FAIL over it (e.g. over a delivered output).
+    write_status_marker(state)
+    return send_status(ids[2], state, credit_used, result_line, environ)
 
 
 def _ids_valid(ids) -> bool:
