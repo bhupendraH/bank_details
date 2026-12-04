@@ -29,9 +29,9 @@ forms; any other form may be blocked.
 bash setup.sh
 ```
 
-It prints `SETUP OK (…)`. Remember the text in brackets (optional tools that
-are or are not available). If it fails → **Setup failed** (section 7), stop
-as in section 8.
+It prints `SETUP OK`, sometimes followed by text in brackets (optional tools
+that are or are not available); if there is such text, remember it. If it
+fails → **Setup failed** (section 7), stop as in section 8.
 
 ## 2. Pick the agent
 

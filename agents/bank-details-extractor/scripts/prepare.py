@@ -7,14 +7,14 @@ Usage (from the repo root):
 Finds every file under INPUT/bank_docs/ (names matched ignoring case; if that
 folder is missing, every file under INPUT/), and for each supported file
 (PDF, JPG, PNG, TIFF) writes into <prep_dir>/pages/:
-    <id>_p<n>.png        the page as an image, turned upright when Tesseract
-                         can tell the orientation
+    <id>_p<n>.png        the page as an image, as stored (photos turned by their
+                         EXIF orientation); the agent turns sideways pages
+                         upright with view.py
     <id>_p<n>.text.txt   the PDF's own text layer, when it has one
-    <id>_p<n>.ocr.txt    Tesseract OCR text, when Tesseract is installed
 and <prep_dir>/manifest.json listing every file, its pages and its status.
 
 Prints one line:
-    PREPARED <n> document(s) (<u> not supported, <r> unreadable; Tesseract available|NOT available)
+    PREPARED <n> document(s) (<u> not supported, <r> unreadable)
     NO_DOCUMENTS <reason>
 then zero or more lines starting NOTE.
 Exit code 0 for PREPARED, 2 for NO_DOCUMENTS, 3 for an unexpected error.
@@ -31,7 +31,6 @@ from common import DOCS_FOLDER, SUPPORTED_EXTENSIONS  # noqa: E402
 
 MAX_PAGES = 5          # pages read per PDF; bank details are on the first pages
 VIEW_MAX = 2000        # longest side of a page image, in pixels
-OCR_MAX = 2400         # longest side used for OCR
 
 
 def _child(folder: Path, name: str):
@@ -41,18 +40,6 @@ def _child(folder: Path, name: str):
         if p.is_dir() and p.name.casefold() == name:
             return p
     return None
-
-
-def tesseract():
-    """(pytesseract module, OCR languages) or (None, None)."""
-    try:
-        import pytesseract
-        langs = set(pytesseract.get_languages(config=""))
-    except Exception:
-        return None, None
-    if "eng" not in langs:
-        return None, None
-    return pytesseract, ("eng+hin" if "hin" in langs else "eng")
 
 
 def _scale(img, longest: int):
@@ -93,47 +80,12 @@ def rotate(img, degrees: int):
     return img.rotate(-degrees, expand=True) if degrees % 360 else img
 
 
-def _ocr_score(tess, img, lang: str) -> float:
-    data = tess.image_to_data(_scale(img, 1200), lang=lang, output_type=tess.Output.DICT)
-    score = 0.0
-    for word, conf in zip(data["text"], data["conf"]):
-        word = (word or "").strip()
-        try:
-            conf = float(conf)
-        except (TypeError, ValueError):
-            continue
-        if conf > 0 and len(word) >= 3 and any(ch.isalnum() for ch in word):
-            score += conf
-    return score
-
-
-def best_rotation(tess, lang: str, img) -> int:
-    """Clockwise turn that makes the page upright. Tesseract's orientation guess
-    is checked against plain OCR in both directions, so a wrong sign or a bad
-    guess never makes the page worse than leaving it as it is."""
-    try:
-        osd = tess.image_to_osd(_scale(img, 1600), output_type=tess.Output.DICT)
-        guess = int(osd.get("rotate", 0)) % 360
-    except Exception:
-        guess = 0
-    if guess == 0:
-        return 0
-    candidates = sorted({0, guess, (360 - guess) % 360})
-    scores = {deg: _ocr_score(tess, rotate(img, deg), lang) for deg in candidates}
-    best = max(candidates, key=lambda d: (scores[d], d == 0))
-    return best
-
-
-def ocr_text(tess, lang: str, img) -> str:
-    return tess.image_to_string(_scale(img, OCR_MAX), lang=lang)
-
-
 def _write(path: Path, text: str) -> str:
     path.write_text(text, encoding="utf-8")
     return path.name
 
 
-def prepare_file(source: Path, file_id: str, pages_dir: Path, tess, lang) -> dict:
+def prepare_file(source: Path, file_id: str, pages_dir: Path) -> dict:
     entry = {"id": file_id, "status": "ready", "reason": None, "pages": [],
              "pages_total": 1, "pages_skipped": 0}
     if source.suffix.lower() == ".pdf":
@@ -149,25 +101,15 @@ def prepare_file(source: Path, file_id: str, pages_dir: Path, tess, lang) -> dic
     else:
         texts = [""]
     for n, text in enumerate(texts, start=1):
-        img = page_image(source, n, VIEW_MAX)
-        degrees = best_rotation(tess, lang, img) if tess else 0
-        img = rotate(img, degrees)
         stem = f"{file_id}_p{n}"
-        img.save(pages_dir / f"{stem}.png")
-        page = {"page": n, "image": f"{stem}.png", "rotation": degrees,
-                "text_layer": _write(pages_dir / f"{stem}.text.txt", text) if text else None,
-                "ocr_text": None}
-        if tess:
-            try:
-                page["ocr_text"] = _write(pages_dir / f"{stem}.ocr.txt",
-                                          ocr_text(tess, lang, rotate(page_image(source, n, OCR_MAX), degrees)))
-            except Exception:
-                page["ocr_text"] = None
-        entry["pages"].append(page)
+        page_image(source, n, VIEW_MAX).save(pages_dir / f"{stem}.png")
+        entry["pages"].append({
+            "page": n, "image": f"{stem}.png", "rotation": 0,
+            "text_layer": _write(pages_dir / f"{stem}.text.txt", text) if text else None})
     return entry
 
 
-def prepare(run_dir: Path, prep_dir: Path, tess=None, lang=None) -> tuple:
+def prepare(run_dir: Path, prep_dir: Path) -> tuple:
     notes = []
     input_dir = _child(run_dir, "input")
     if input_dir is None:
@@ -187,8 +129,7 @@ def prepare(run_dir: Path, prep_dir: Path, tess=None, lang=None) -> tuple:
         shutil.rmtree(prep_dir)
     pages_dir = prep_dir / "pages"
     pages_dir.mkdir(parents=True)
-    manifest = {"docs_folder": docs_dir.relative_to(run_dir).as_posix(),
-                "tesseract": bool(tess), "ocr_languages": lang, "files": []}
+    manifest = {"docs_folder": docs_dir.relative_to(run_dir).as_posix(), "files": []}
     for i, source in enumerate(files, start=1):
         file_id = f"{i:03d}"
         rel = source.relative_to(docs_dir).as_posix()
@@ -198,7 +139,7 @@ def prepare(run_dir: Path, prep_dir: Path, tess=None, lang=None) -> tuple:
                      "pages": [], "pages_total": 0, "pages_skipped": 0}
         else:
             try:
-                entry = prepare_file(source, file_id, pages_dir, tess, lang)
+                entry = prepare_file(source, file_id, pages_dir)
             except Exception as exc:  # a broken file must not stop the run
                 entry = {"id": file_id, "status": "unreadable",
                          "reason": f"The file could not be opened ({type(exc).__name__})",
@@ -218,10 +159,8 @@ def prepare(run_dir: Path, prep_dir: Path, tess=None, lang=None) -> tuple:
     if ready == 0:
         return 2, [f"NO_DOCUMENTS no supported, readable files ({unsupported} not supported, "
                    f"{unreadable} unreadable)"] + notes
-    if not tess:
-        notes.append("NOTE Tesseract is not available: pages were not auto-rotated and have no OCR text.")
-    return 0, [f"PREPARED {ready} document(s) ({unsupported} not supported, {unreadable} unreadable; "
-               f"Tesseract {'available' if tess else 'NOT available'})"] + notes
+    return 0, [f"PREPARED {ready} document(s) ({unsupported} not supported, "
+               f"{unreadable} unreadable)"] + notes
 
 
 def main() -> None:
@@ -229,8 +168,7 @@ def main() -> None:
         print("USAGE prepare.py <run_dir> <prep_dir>")
         sys.exit(1)
     try:
-        tess, lang = tesseract()
-        code, lines = prepare(Path(sys.argv[1]), Path(sys.argv[2]), tess, lang)
+        code, lines = prepare(Path(sys.argv[1]), Path(sys.argv[2]))
     except Exception as exc:
         code, lines = 3, [f"ERROR prepare failed ({type(exc).__name__})"]
     print("\n".join(lines))

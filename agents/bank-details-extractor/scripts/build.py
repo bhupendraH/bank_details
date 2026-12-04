@@ -9,7 +9,8 @@ per prepared document (written by the agent, format in AGENT.md), then:
   - cleans every value (names, account number, IFSC, address) and works out
     the branch state from the address and PIN code;
   - checks the bank name against the IFSC prefix and the account number and
-    IFSC against the page's text layer / OCR text, adding remarks;
+    IFSC against the PDF's own text layer (when the account's page has one),
+    adding remarks;
   - merges rows whose account number and IFSC are both present and equal;
   - fills the template (config/Outputformat.xlsx, else the only .xlsx in
     config/, else the built-in default layout) and a Files sheet listing every input
@@ -167,12 +168,24 @@ def load_extractions(extract_dir: Path, manifest: dict) -> dict:
 def page_texts(prep_dir: Path, entry: dict) -> str:
     parts = []
     for page in entry.get("pages", []):
-        for key in ("text_layer", "ocr_text"):
-            if page.get(key):
-                path = prep_dir / "pages" / page[key]
-                if path.is_file():
-                    parts.append(path.read_text(encoding="utf-8", errors="replace"))
+        if page.get("text_layer"):
+            path = prep_dir / "pages" / page["text_layer"]
+            if path.is_file():
+                parts.append(path.read_text(encoding="utf-8", errors="replace"))
     return "\n".join(parts)
+
+
+def check_text(prep_dir: Path, entry: dict, page) -> str:
+    """Text to check an account's number and IFSC against: the document's whole
+    text layer, but only when the page the account was read from has one
+    (every page, when the reading names no page). Otherwise "" (no check), so a
+    value read from a scanned page is never flagged against another page's text."""
+    pages = entry.get("pages", [])
+    if page is None:
+        has_text = bool(pages) and all(p.get("text_layer") for p in pages)
+    else:
+        has_text = any(p["page"] == page and p.get("text_layer") for p in pages)
+    return page_texts(prep_dir, entry) if has_text else ""
 
 
 # --- one account ----------------------------------------------------------------------
@@ -235,7 +248,7 @@ def make_row(acc: dict, file: str, text: str) -> Row:
         if ifsc and ifsc.replace("O", "0") not in alnum_upper(text).replace("O", "0"):
             unconfirmed.append("IFSC")
         if unconfirmed:
-            remarks.append("Not found in the document's text/OCR, please verify: " + ", ".join(unconfirmed))
+            remarks.append("Not found in the document's text, please verify: " + ", ".join(unconfirmed))
     for note in acc.get("notes", []) or []:
         note = clean_text(note)
         if note:
@@ -299,10 +312,9 @@ def collect(manifest: dict, extractions: dict, prep_dir: Path):
         if data["document_type"] == "not a bank document":
             result.update(status="Not a bank document")
             continue
-        text = page_texts(prep_dir, entry)
         new_rows = merged = 0
         for acc in data["accounts"]:
-            row = make_row(acc, file, text)
+            row = make_row(acc, file, check_text(prep_dir, entry, acc.get("page")))
             if row.is_empty():
                 continue
             if row.key and row.key in by_key:

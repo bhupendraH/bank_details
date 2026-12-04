@@ -4,8 +4,7 @@
 Usage (from the repo root):
     python3 agents/bank-details-extractor/scripts/view.py work/prep <id> <page> rotate <degrees>
         Set the page's clockwise turn (0, 90, 180 or 270, counted from the file
-        as stored) and re-render <id>_p<page>.png. When Tesseract is available
-        the page's OCR text is redone too.
+        as stored) and re-render <id>_p<page>.png.
     python3 agents/bank-details-extractor/scripts/view.py work/prep <id> <page> zoom <x0> <y0> <x1> <y1>
         Render part of the upright page at high resolution. The box is given
         as fractions (0 to 1) of the upright page's width and height, e.g.
@@ -38,20 +37,14 @@ def _load(prep_dir: Path, file_id: str, page_no: int):
     raise LookupError(f"no prepared page {page_no} for document {file_id}")
 
 
-def do_rotate(prep_dir: Path, file_id: str, page_no: int, degrees: int, tess=None, lang=None) -> Path:
+def do_rotate(prep_dir: Path, file_id: str, page_no: int, degrees: int) -> Path:
     if degrees not in (0, 90, 180, 270):
         raise ValueError("degrees must be 0, 90, 180 or 270")
     manifest_path, manifest, entry, page = _load(prep_dir, file_id, page_no)
-    source = Path(entry["source"])
-    pages_dir = prep_dir / "pages"
-    img = prepare.rotate(prepare.page_image(source, page_no, prepare.VIEW_MAX), degrees)
-    out = pages_dir / page["image"]
+    img = prepare.rotate(prepare.page_image(Path(entry["source"]), page_no, prepare.VIEW_MAX), degrees)
+    out = prep_dir / "pages" / page["image"]
     img.save(out)
     page["rotation"] = degrees
-    if tess:
-        text = prepare.ocr_text(tess, lang, prepare.rotate(
-            prepare.page_image(source, page_no, prepare.OCR_MAX), degrees))
-        page["ocr_text"] = prepare._write(pages_dir / f"{file_id}_p{page_no}.ocr.txt", text)
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     return out
 
@@ -80,8 +73,7 @@ def main() -> None:
     try:
         prep_dir, file_id, page_no, action = Path(args[0]), args[1], int(args[2]), args[3]
         if action == "rotate" and len(args) == 5:
-            tess, lang = prepare.tesseract()
-            out = do_rotate(prep_dir, file_id, page_no, int(args[4]), tess, lang)
+            out = do_rotate(prep_dir, file_id, page_no, int(args[4]))
         elif action == "zoom" and len(args) == 8:
             out = do_zoom(prep_dir, file_id, page_no, [float(a) for a in args[4:8]])
         else:

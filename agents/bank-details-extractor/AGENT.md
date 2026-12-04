@@ -38,7 +38,7 @@ Done by step 1 below: `prepare.py` printing `NO_DOCUMENTS …` → **No document
 python3 agents/bank-details-extractor/scripts/prepare.py work/run work/prep
 ```
 
-It prints `PREPARED <n> document(s) (… ; Tesseract available|NOT available)`,
+It prints `PREPARED <n> document(s) (<u> not supported, <r> unreadable)`,
 then `NOTE …` lines (keep them as run notes). `NO_DOCUMENTS …` → **No
 documents**. `ERROR …` or anything else → **Unexpected**.
 
@@ -46,9 +46,9 @@ It writes `work/prep/manifest.json`, which lists every input file with an
 `id` (`001`, `002`, …), its `file` path (relative to the documents folder),
 its `status` (`ready`, `unsupported`, `unreadable`) and, for ready files,
 its `pages`: the page image `work/prep/pages/<id>_p<n>.png` and, when there
-is one, the PDF's own text (`<id>_p<n>.text.txt`) and Tesseract OCR text
-(`<id>_p<n>.ocr.txt`). When Tesseract is available the page images are
-already turned upright.
+is one, the PDF's own text (`<id>_p<n>.text.txt`). Page images are as the
+file stores them (photos turned by their camera orientation); a scanned page
+may be sideways or upside down, and you turn it in step 2.
 
 ### Step 2: read every document
 
@@ -56,18 +56,19 @@ This is the step RUNNER.md section 5 allows to be done by looking at the
 page images. Do it for every `ready` file in the manifest, in `id` order,
 one document at a time:
 
-1. Look at every page image of the document (open the `.png` file), and read
-   its `.text.txt` and `.ocr.txt` when they exist. The image is what counts;
-   the text files help you find and confirm values. A statement's details
-   may be spread over several pages (the branch address is often on the
-   last page).
-2. If a page is sideways or upside down, turn it and look again:
+1. Open every page image of the document (the `.png` file) and first check
+   its orientation. Pages are not turned automatically. If a page is
+   sideways or upside down, turn it before you read any value from it:
    ```bash
    python3 agents/bank-details-extractor/scripts/view.py work/prep <id> <page> rotate <degrees>
    ```
    `<degrees>` is the clockwise turn from the file as stored: text running
    bottom-to-top → `90`; upside down → `180`; text running top-to-bottom →
-   `270`. It prints `VIEW <path>`; open that image.
+   `270`. It prints `VIEW <path>`; open that image and read from it.
+2. Read every (upright) page image, and its `.text.txt` when there is one.
+   The image is what counts; the text layer helps you find and confirm
+   values. A statement's details may be spread over several pages (the
+   branch address is often on the last page).
 3. Before you write an account number or IFSC, zoom in on it unless the
    text layer (`.text.txt`) shows exactly the same characters:
    ```bash

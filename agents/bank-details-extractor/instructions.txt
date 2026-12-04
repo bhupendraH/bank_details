@@ -77,7 +77,7 @@ G7. If the document cannot be read at all (blank, far too blurred, the
     different boxes, including a number in a dark/black box near "VALID
     UPTO". Take ONLY the number in the "खा. सं. / A/c No." box. Ignore the
     dark-box number and every other number, even if it is larger, clearer,
-    longer or earlier in the OCR text. The same applies to any bank that
+    longer or earlier in the text layer. The same applies to any bank that
     prints a second number in a separate box.
 2.7 Some banks print the account number twice (in the A/c No box and again
     in a dark box). Use the one in the A/c No box; if both are the same
